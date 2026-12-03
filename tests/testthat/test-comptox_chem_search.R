@@ -14,6 +14,36 @@ test_that("batch search resolves names and CASRNs and keeps every identifier", {
   expect_equal(results$suggestions[[3]], "Benzene")
 })
 
+test_that("suggested names are searched only when asked", {
+  local_fake_api()
+
+  ids <- c("Benzen", "Toluene", "Unknownium")
+
+  default <- comptox_chem_search(ids, progress = FALSE) |>
+    suppressMessages()
+
+  expect_equal(default$dtxsid, c(NA, "DTXSID7021360", NA))
+  expect_true(all(is.na(default$matched_suggestion)))
+
+  expect_message(
+    with_suggestions <- comptox_chem_search(ids, search_suggestions = TRUE, progress = FALSE),
+    "Searching 1 suggested name for 1 unmatched identifier"
+  ) |>
+    suppressMessages()
+
+  # The unmatched row is replaced by the suggestion's match, in input order
+  expect_equal(with_suggestions$input_term, ids)
+  expect_equal(with_suggestions$dtxsid, c("DTXSID3039242", "DTXSID7021360", NA))
+  expect_equal(with_suggestions$search_status, c("found_via_suggestion", "found", "not_found"))
+  expect_equal(with_suggestions$matched_suggestion, c("Benzene", NA, NA))
+  expect_equal(with_suggestions$suggestions[[1]], "Benzene")
+
+  expect_error(
+    comptox_chem_search("a", api_key = "k", search_suggestions = "yes"),
+    "search_suggestions"
+  )
+})
+
 test_that("identifiers ending in a hyphen are searched with GET", {
   local_fake_api()
 

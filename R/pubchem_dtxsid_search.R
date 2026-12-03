@@ -48,6 +48,9 @@
 #'   Default is `5`.
 #' @param progress Logical or string. Show a progress bar. Default is
 #'   `interactive()`.
+#' @param return_synonyms Logical. If `TRUE`, add a list-column `synonyms`
+#'   holding every PubChem synonym of the CID (names, CASRNs, database IDs),
+#'   e.g. to check another identifier against it. Default is `FALSE`.
 #'
 #' @returns A tibble with one row per input identifier and columns
 #'   `input_term`, `namespace`, `search_status` (`"found"`, `"not_found"` or
@@ -55,9 +58,9 @@
 #'   `pubchem_n_cids` (number of CIDs the identifier matched; values above 1
 #'   mean the identifier is ambiguous in PubChem), `dtxsid` (DTXSID synonyms of
 #'   the CID, `" | "`-separated when there are several), `inchikey` and
-#'   `smiles` (PubChem's full SMILES, with stereochemistry and isotopes).
-#'   An empty tibble with these columns is returned when there are no usable
-#'   identifiers.
+#'   `smiles` (PubChem's full SMILES, with stereochemistry and isotopes),
+#'   plus `synonyms` with `return_synonyms = TRUE`. An empty tibble with
+#'   these columns is returned when there are no usable identifiers.
 #'
 #' @export
 #'
@@ -77,8 +80,9 @@ pubchem_dtxsid_search <- function(
     rate_limit = 0.2,
     sorted     = TRUE,
     namespace  = c("auto", "name", "smiles", "inchi", "inchikey"),
-    max_active = 5L,
-    progress   = interactive()
+    max_active      = 5L,
+    progress        = interactive(),
+    return_synonyms = FALSE
 ) {
 
   ## Input validation ----
@@ -93,6 +97,10 @@ pubchem_dtxsid_search <- function(
     cli::cli_abort("{.arg chem_id_cols} is required when {.arg input_data} is a data frame.")
   }
 
+  if (!rlang::is_bool(return_synonyms)) {
+    cli::cli_abort("{.arg return_synonyms} must be {.val TRUE} or {.val FALSE}.")
+  }
+
   namespace <- match.arg(namespace)
   chunk_size <- check_count(chunk_size)
   max_active <- check_count(max_active)
@@ -102,8 +110,15 @@ pubchem_dtxsid_search <- function(
 
   chem_ids <- extract_chem_ids(input_data, {{ chem_id_cols }})
 
+  # Output columns: the standard set, plus the synonym lists if asked for
+  output_cols <- c(names(.pubchem_na_template), if (return_synonyms) "synonyms")
+
   if (!length(chem_ids)) {
-    return(.pubchem_na_template[0, ])
+    empty_result <- .pubchem_na_template[0, ]
+    if (return_synonyms) {
+      empty_result$synonyms <- list()
+    }
+    return(empty_result)
   }
 
   id_namespaces <- if (namespace == "auto") detect_pubchem_namespace(chem_ids) else namespace
@@ -181,7 +196,7 @@ pubchem_dtxsid_search <- function(
 
   results <- cid_map |>
     dplyr::left_join(cid_info, by = dplyr::join_by("pubchem_cid")) |>
-    dplyr::select(dplyr::all_of(names(.pubchem_na_template)))
+    dplyr::select(dplyr::all_of(output_cols))
 
   if (sorted) {
     results <- dplyr::arrange(results, match(.data$input_term, chem_ids))
@@ -213,6 +228,7 @@ pubchem_cid_info <- function(
   empty_info <- tibble::tibble(
     pubchem_cid = cids,
     dtxsid      = NA_character_,
+    synonyms    = vector("list", length(cids)),
     inchikey    = NA_character_,
     smiles      = NA_character_
   )
@@ -268,7 +284,10 @@ pubchem_cid_info <- function(
 
   cid_info <- tibble::tibble(pubchem_cid = cids) |>
     dplyr::left_join(
-      dplyr::bind_rows(synonyms, tibble::tibble(pubchem_cid = integer(), dtxsid = character())),
+      dplyr::bind_rows(
+        synonyms,
+        tibble::tibble(pubchem_cid = integer(), dtxsid = character(), synonyms = list())
+      ),
       by = dplyr::join_by("pubchem_cid")
     ) |>
     dplyr::left_join(
@@ -282,7 +301,8 @@ pubchem_cid_info <- function(
   return(cid_info)
 }
 
-# Parse a synonyms response into one row per CID with its DTXSID synonyms
+# Parse a synonyms response into one row per CID with all its synonyms and
+# its DTXSID synonyms
 parse_pubchem_synonyms <- function(resp) {
   info <- resp_json(resp)$InformationList$Information
 
@@ -295,6 +315,7 @@ parse_pubchem_synonyms <- function(resp) {
 
   synonyms <- tibble::tibble(
     pubchem_cid = as.integer(info$CID),
+    synonyms = purrr::map(synonym_lists, \(synonym_list) as.character(unlist(synonym_list))),
     dtxsid = purrr::map_chr(
       synonym_lists,
       \(synonym_list) {

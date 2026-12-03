@@ -15,6 +15,23 @@ test_that("names resolve to CID, DTXSID, InChIKey and SMILES", {
   expect_equal(results$smiles[[1]], "CCO")
 })
 
+test_that("synonym lists are returned on request", {
+  local_fake_api()
+
+  results <- pubchem_dtxsid_search(
+    c("Benzene isomer X", "unknown_xyz"),
+    return_synonyms = TRUE,
+    progress = FALSE
+  )
+
+  expect_named(results, c(names(.pubchem_na_template), "synonyms"))
+  expect_equal(results$synonyms[[1]], c("Benzene isomer X", "71-43-2", "1234-56-7"))
+  expect_null(results$synonyms[[2]])
+
+  empty <- pubchem_dtxsid_search(character(), return_synonyms = TRUE)
+  expect_named(empty, c(names(.pubchem_na_template), "synonyms"))
+})
+
 test_that("failed lookups are reported as errors", {
   local_fake_api()
 

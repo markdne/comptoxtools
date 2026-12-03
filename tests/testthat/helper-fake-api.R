@@ -41,25 +41,30 @@ fake_pubchem_cids <- list(
   "ketonol old name" = 6001L,
   "novelide" = 7001L,
   "benzene" = 241L,
+  "benzene isomer x" = 9001L,
   "glucose" = c(5793L, 64689L)
 )
 
 # PubChem CID data
+# CID 9001 mimics a substance drawn differently in PubChem and CompTox: no
+# DTXSID synonym and a different InChIKey from benzene, but PubChem lists
+# benzene's CASRN (and an unknown CASRN) as synonyms
 fake_pubchem_cid_data <- tibble::tibble(
-  cid = c(5001L, 6001L, 7001L, 241L, 5793L),
+  cid = c(5001L, 6001L, 7001L, 241L, 5793L, 9001L),
   synonyms = list(
     c("Mysterol", "DTXSID9999999"),
     c("Ketonol old name"),
     c("Novelide"),
     c("benzene", "DTXSID3039242"),
-    c("glucose")
+    c("glucose"),
+    c("Benzene isomer X", "71-43-2", "1234-56-7")
   ),
   inchikey = c(
     "AAAAAAAAAAAAAA-UHFFFAOYSA-N", "BBBBBBBBBBBBBB-UHFFFAOYSA-N",
     "CCCCCCCCCCCCCC-UHFFFAOYSA-N", "UHOVQNZJYSORNB-UHFFFAOYSA-N",
-    "WQZGKKKJIJFFOK-GASJEMHNSA-N"
+    "WQZGKKKJIJFFOK-GASJEMHNSA-N", "DDDDDDDDDDDDDD-UHFFFAOYSA-N"
   ),
-  smiles = c("CCO", "CC(C)=O", "CCN", "C1=CC=CC=C1", "C(C1C(C(C(C(O1)O)O)O)O)O")
+  smiles = c("CCO", "CC(C)=O", "CCN", "C1=CC=CC=C1", "C(C1C(C(C(C(O1)O)O)O)O)O", "C[C@H]1CCCCC1")
 )
 
 # Identifiers that make the fake services fail with HTTP 500

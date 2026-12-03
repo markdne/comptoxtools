@@ -14,7 +14,9 @@ verify_chem_identifiers(
   pubchem_fallback = FALSE,
   pubchem_rate_limit = 0.2,
   max_active = 5L,
-  progress = interactive()
+  progress = interactive(),
+  retry_no_hits = TRUE,
+  search_suggestions = TRUE
 )
 }
 \arguments{
@@ -27,7 +29,9 @@ environment variable.}
 identifier columns (e.g. \code{c(chem_name, casrn)}). All non-missing,
 non-blank values are searched.}
 
-\item{batch}{Logical. Passed to \code{\link[=comptox_chem_search]{comptox_chem_search()}}. Default is \code{TRUE}.}
+\item{batch}{Logical. Passed to \code{\link[=comptox_chem_search]{comptox_chem_search()}}. If \code{TRUE}
+(default) identifiers are searched in batches via \code{POST}; if \code{FALSE} each
+identifier is a separate \code{GET} request.}
 
 \item{chunk_size}{Positive whole number. Passed to \code{\link[=comptox_chem_search]{comptox_chem_search()}}.
 Default is \code{200}.}
@@ -45,6 +49,23 @@ PubChem requests. Default is \code{0.2} (PubChem's limit of 5 per second).}
 service. Default is \code{5}.}
 
 \item{progress}{Logical. Show progress bars. Default is \code{interactive()}.}
+
+\item{retry_no_hits}{Logical. Passed to \code{\link[=comptox_chem_search]{comptox_chem_search()}}; only used
+when \code{batch = TRUE}. If \code{TRUE} (default), identifiers the batch \code{POST}
+search dropped, failed on, or answered with no match and no suggestions
+are searched again with individual \code{GET} requests. Set to \code{FALSE} to
+verify with the batch search alone: faster for long lists, but
+identifiers the batch endpoint misses stay unresolved. Identifiers ending
+in a hyphen are always searched with \code{GET}, because the batch endpoint
+strips trailing hyphens. Applies to every CompTox search the function
+makes (identifiers, suggestions and PubChem InChIKeys).}
+
+\item{search_suggestions}{Logical. If \code{TRUE} (default), the API's suggested
+names for unmatched identifiers are searched and accepted when another
+identifier in the row confirms them (tier 2 in Details). \code{FALSE} skips
+that search. Unlike \code{\link[=comptox_chem_search]{comptox_chem_search()}}'s argument of the same name,
+suggestions here never add an unconfirmed chemical, hence the different
+default.}
 }
 \value{
 A tibble with all columns of \code{input_data} followed by:
@@ -55,7 +76,12 @@ A tibble with all columns of \code{input_data} followed by:
 no DTXSID).
 \item \code{pubchem_cid}, \code{pubchem_inchikey}, \code{pubchem_smiles}: PubChem data, when
 an identifier in the row was resolved through PubChem.
-\item \code{resolved_via}: tier(s) that gave this chemical.
+\item \code{resolved_via}: tier(s) that gave this chemical: \code{"comptox"},
+\code{"comptox_suggestion"}, \code{"pubchem"} or \code{"pubchem_synonym"}.
+\item \code{comptox_suggestion}: the CompTox suggested name(s) that identified this
+chemical, when an identifier was resolved through a suggestion
+(\code{resolved_via} includes \code{"comptox_suggestion"}); otherwise \code{NA}.
+Several suggestions are \code{" | "}-separated.
 \item \code{resolution_detail}: what each identifier in the row resolved to.
 \item \code{agreement}: see Details.
 }
@@ -84,7 +110,8 @@ the same row, that one is kept.
 match, the API's suggested names are searched. A suggestion is accepted
 only if its DTXSID equals the unique direct match of another identifier
 in the same row, so suggestions can confirm but never introduce a
-chemical.
+chemical. The suggested name that matched is returned in
+\code{comptox_suggestion}. Skipped with \code{search_suggestions = FALSE}.
 \item \strong{PubChem} (\code{"pubchem"}, only with \code{pubchem_fallback = TRUE}): the
 identifier is searched with \code{\link[=pubchem_dtxsid_search]{pubchem_dtxsid_search()}}. A DTXSID synonym
 of the PubChem compound is used directly. If there is none, the PubChem
@@ -93,6 +120,29 @@ keyed on the InChIKey alone (\code{dtxsid} is \code{NA}, \code{inchikey} is set)
 PubChem DTXSIDs are looked up in CompTox so their rows carry the same
 CompTox fields as directly matched rows.
 }
+}
+
+\subsection{PubChem synonym cross-check}{
+
+CompTox and PubChem do not always draw a substance the same way (e.g.
+stereochemistry), so an identifier resolved through PubChem can end up with
+a different DTXSID or InChIKey from the row's other identifiers even when
+all of them name the same substance. To catch this, each identifier
+resolved through PubChem is checked against the full PubChem synonym list
+of its compound (which includes CASRNs):
+\itemize{
+\item if another identifier of the row is a synonym and resolved to a different
+chemical, the PubChem-resolved identifier takes that chemical (CompTox's
+record is preferred);
+\item if another identifier of the row is a synonym and did not resolve, it
+takes the PubChem identifier's chemical.
+}
+
+Such identifiers get \code{resolved_via = "pubchem_synonym"}, and
+\code{resolution_detail} names the CID and the synonym, e.g. \code{"pubchem synonym: CID 1234 lists casrn '147027-10-9' as a synonym"}. PubChem synonyms come
+from many depositors, so compare \code{inchikey} (CompTox) with
+\code{pubchem_inchikey} for these rows: a different first block means the two
+databases hold different structures for the substance.
 }
 
 \subsection{Agreement classes}{
