@@ -15,7 +15,8 @@ comptox_chem_search(
   sorted = TRUE,
   retry_no_hits = TRUE,
   max_active = 5L,
-  progress = interactive()
+  progress = interactive(),
+  search_suggestions = FALSE
 )
 }
 \arguments{
@@ -54,18 +55,29 @@ Default is \code{5}.}
 
 \item{progress}{Logical or string. Show a progress bar (a string names the
 bar). Default is \code{interactive()}.}
+
+\item{search_suggestions}{Logical. If \code{TRUE}, the names in the
+\code{suggestions} column of unmatched identifiers are searched as well (see
+Description). Default is \code{FALSE}.}
 }
 \value{
 A tibble with one or more rows per input identifier and columns
 \code{input_term}, \code{dtxsid}, \code{dtxcid}, \code{casrn}, \code{preferredName}, \code{smiles},
 \code{isMarkush}, \code{hasStructureImage}, \code{searchName}, \code{searchValue}, \code{rank},
-\code{suggestions} and \code{search_status}. \code{suggestions} holds a \code{" | "}-separated
-string of candidate names for unmatched identifiers. \code{search_status} is
-\code{"found"}, \code{"not_found"} (the API answered but found nothing) or
-\code{"error"} (the request failed after retries); identifiers with status
-\code{"error"} should be searched again rather than treated as absent from
-CompTox. Every input identifier appears in the output. An empty tibble
-with these columns is returned when there are no usable identifiers.
+\code{suggestions}, \code{matched_suggestion} and \code{search_status}:
+\itemize{
+\item \code{suggestions}: a \code{" | "}-separated string of candidate names for
+unmatched identifiers.
+\item \code{matched_suggestion}: the suggested name that gave the match (only with
+\code{search_suggestions = TRUE}).
+\item \code{search_status}: \code{"found"}, \code{"found_via_suggestion"}, \code{"not_found"} (the
+API answered but found nothing) or \code{"error"} (the request failed after
+retries). Identifiers with status \code{"error"} should be searched again
+rather than treated as absent from CompTox.
+}
+
+Every input identifier appears in the output. An empty tibble with these
+columns is returned when there are no usable identifiers.
 }
 \description{
 Retrieves chemical data (DTXSID, SMILES, CASRN, preferred name, etc.) from
@@ -86,11 +98,14 @@ Requests are made concurrently (up to \code{max_active} at a time). Rate-limited
 exponential back-off for up to two minutes.
 
 When an identifier cannot be matched the API may return candidate names in
-the \code{suggestions} column, which can be passed back to this function:
-
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{no_hits <- dplyr::filter(results, is.na(dtxsid), !is.na(suggestions))
-retry <- comptox_chem_search(no_hits$suggestions, api_key = key)
-}\if{html}{\out{</div>}}
+the \code{suggestions} column (e.g. \code{"Benzene"} for \code{"Benzen"}). With
+\code{search_suggestions = TRUE} those names are searched too (one level deep,
+always as exact matches) and each suggestion that matches a chemical
+replaces the identifier's unmatched row, with \code{search_status = "found_via_suggestion"} and the suggestion in \code{matched_suggestion}.
+Suggestions are close spellings, not confirmed synonyms, so review these
+rows before relying on them. \code{\link[=verify_chem_identifiers]{verify_chem_identifiers()}} offers a safer
+alternative: it accepts a suggestion only when another identifier in the
+same row confirms it.
 }
 \examples{
 \dontrun{
@@ -104,5 +119,8 @@ results <- comptox_chem_search(df, chem_id_cols = c(chem_name, casrn))
 
 # Character vector, individual GET requests
 results <- comptox_chem_search(c("100-00-5", "100-01-6"), batch = FALSE)
+
+# Also search the API's suggested names for unmatched identifiers
+results <- comptox_chem_search(c("Benzen", "Toluene"), search_suggestions = TRUE)
 }
 }

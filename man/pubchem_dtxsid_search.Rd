@@ -12,7 +12,8 @@ pubchem_dtxsid_search(
   sorted = TRUE,
   namespace = c("auto", "name", "smiles", "inchi", "inchikey"),
   max_active = 5L,
-  progress = interactive()
+  progress = interactive(),
+  return_synonyms = FALSE
 )
 }
 \arguments{
@@ -44,6 +45,10 @@ Default is \code{5}.}
 
 \item{progress}{Logical or string. Show a progress bar. Default is
 \code{interactive()}.}
+
+\item{return_synonyms}{Logical. If \code{TRUE}, add a list-column \code{synonyms}
+holding every PubChem synonym of the CID (names, CASRNs, database IDs),
+e.g. to check another identifier against it. Default is \code{FALSE}.}
 }
 \value{
 A tibble with one row per input identifier and columns
@@ -52,9 +57,9 @@ A tibble with one row per input identifier and columns
 \code{pubchem_n_cids} (number of CIDs the identifier matched; values above 1
 mean the identifier is ambiguous in PubChem), \code{dtxsid} (DTXSID synonyms of
 the CID, \code{" | "}-separated when there are several), \code{inchikey} and
-\code{smiles} (PubChem's full SMILES, with stereochemistry and isotopes).
-An empty tibble with these columns is returned when there are no usable
-identifiers.
+\code{smiles} (PubChem's full SMILES, with stereochemistry and isotopes),
+plus \code{synonyms} with \code{return_synonyms = TRUE}. An empty tibble with
+these columns is returned when there are no usable identifiers.
 }
 \description{
 Queries the public PubChem PUG REST API (no key needed) in two steps:

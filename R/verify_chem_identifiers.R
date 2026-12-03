@@ -2,7 +2,8 @@
 .verify_output_cols <- c(
   "dtxsid", "dtxcid", "preferredName", "comptox_casrn", "smiles", "inchikey",
   "isMarkush", "hasStructureImage", "pubchem_cid", "pubchem_inchikey",
-  "pubchem_smiles", "resolved_via", "resolution_detail", "agreement"
+  "pubchem_smiles", "resolved_via", "comptox_suggestion", "resolution_detail",
+  "agreement"
 )
 
 # Prefix marking a chemical key that is an InChIKey (PubChem hit with no
@@ -31,7 +32,8 @@
 #'    match, the API's suggested names are searched. A suggestion is accepted
 #'    only if its DTXSID equals the unique direct match of another identifier
 #'    in the same row, so suggestions can confirm but never introduce a
-#'    chemical.
+#'    chemical. The suggested name that matched is returned in
+#'    `comptox_suggestion`. Skipped with `search_suggestions = FALSE`.
 #' 3. **PubChem** (`"pubchem"`, only with `pubchem_fallback = TRUE`): the
 #'    identifier is searched with [pubchem_dtxsid_search()]. A DTXSID synonym
 #'    of the PubChem compound is used directly. If there is none, the PubChem
@@ -39,6 +41,28 @@
 #'    keyed on the InChIKey alone (`dtxsid` is `NA`, `inchikey` is set).
 #'    PubChem DTXSIDs are looked up in CompTox so their rows carry the same
 #'    CompTox fields as directly matched rows.
+#'
+#' ## PubChem synonym cross-check
+#'
+#' CompTox and PubChem do not always draw a substance the same way (e.g.
+#' stereochemistry), so an identifier resolved through PubChem can end up with
+#' a different DTXSID or InChIKey from the row's other identifiers even when
+#' all of them name the same substance. To catch this, each identifier
+#' resolved through PubChem is checked against the full PubChem synonym list
+#' of its compound (which includes CASRNs):
+#'
+#' * if another identifier of the row is a synonym and resolved to a different
+#'   chemical, the PubChem-resolved identifier takes that chemical (CompTox's
+#'   record is preferred);
+#' * if another identifier of the row is a synonym and did not resolve, it
+#'   takes the PubChem identifier's chemical.
+#'
+#' Such identifiers get `resolved_via = "pubchem_synonym"`, and
+#' `resolution_detail` names the CID and the synonym, e.g. `"pubchem synonym:
+#' CID 1234 lists casrn '147027-10-9' as a synonym"`. PubChem synonyms come
+#' from many depositors, so compare `inchikey` (CompTox) with
+#' `pubchem_inchikey` for these rows: a different first block means the two
+#' databases hold different structures for the substance.
 #'
 #' ## Agreement classes
 #'
@@ -76,7 +100,9 @@
 #' @param chem_id_cols <[`tidy-select`][dplyr::dplyr_tidy_select]> Two or more
 #'   identifier columns (e.g. `c(chem_name, casrn)`). All non-missing,
 #'   non-blank values are searched.
-#' @param batch Logical. Passed to [comptox_chem_search()]. Default is `TRUE`.
+#' @param batch Logical. Passed to [comptox_chem_search()]. If `TRUE`
+#'   (default) identifiers are searched in batches via `POST`; if `FALSE` each
+#'   identifier is a separate `GET` request.
 #' @param chunk_size Positive whole number. Passed to [comptox_chem_search()].
 #'   Default is `200`.
 #' @param rate_limit Non-negative number. Minimum seconds between CompTox
@@ -88,6 +114,21 @@
 #' @param max_active Positive whole number. Maximum concurrent requests per
 #'   service. Default is `5`.
 #' @param progress Logical. Show progress bars. Default is `interactive()`.
+#' @param retry_no_hits Logical. Passed to [comptox_chem_search()]; only used
+#'   when `batch = TRUE`. If `TRUE` (default), identifiers the batch `POST`
+#'   search dropped, failed on, or answered with no match and no suggestions
+#'   are searched again with individual `GET` requests. Set to `FALSE` to
+#'   verify with the batch search alone: faster for long lists, but
+#'   identifiers the batch endpoint misses stay unresolved. Identifiers ending
+#'   in a hyphen are always searched with `GET`, because the batch endpoint
+#'   strips trailing hyphens. Applies to every CompTox search the function
+#'   makes (identifiers, suggestions and PubChem InChIKeys).
+#' @param search_suggestions Logical. If `TRUE` (default), the API's suggested
+#'   names for unmatched identifiers are searched and accepted when another
+#'   identifier in the row confirms them (tier 2 in Details). `FALSE` skips
+#'   that search. Unlike [comptox_chem_search()]'s argument of the same name,
+#'   suggestions here never add an unconfirmed chemical, hence the different
+#'   default.
 #'
 #' @returns A tibble with all columns of `input_data` followed by:
 #'   * `dtxsid`, `dtxcid`, `preferredName`, `comptox_casrn`, `smiles`,
@@ -96,7 +137,12 @@
 #'     no DTXSID).
 #'   * `pubchem_cid`, `pubchem_inchikey`, `pubchem_smiles`: PubChem data, when
 #'     an identifier in the row was resolved through PubChem.
-#'   * `resolved_via`: tier(s) that gave this chemical.
+#'   * `resolved_via`: tier(s) that gave this chemical: `"comptox"`,
+#'     `"comptox_suggestion"`, `"pubchem"` or `"pubchem_synonym"`.
+#'   * `comptox_suggestion`: the CompTox suggested name(s) that identified this
+#'     chemical, when an identifier was resolved through a suggestion
+#'     (`resolved_via` includes `"comptox_suggestion"`); otherwise `NA`.
+#'     Several suggestions are `" | "`-separated.
 #'   * `resolution_detail`: what each identifier in the row resolved to.
 #'   * `agreement`: see Details.
 #'
@@ -135,7 +181,9 @@ verify_chem_identifiers <- function(
     pubchem_fallback   = FALSE,
     pubchem_rate_limit = 0.2,
     max_active         = 5L,
-    progress           = interactive()
+    progress           = interactive(),
+    retry_no_hits      = TRUE,
+    search_suggestions = TRUE
 ) {
 
   ## Input validation ----
@@ -167,6 +215,14 @@ verify_chem_identifiers <- function(
     cli::cli_abort("{.arg pubchem_fallback} must be {.val TRUE} or {.val FALSE}.")
   }
 
+  if (!rlang::is_bool(search_suggestions)) {
+    cli::cli_abort("{.arg search_suggestions} must be {.val TRUE} or {.val FALSE}.")
+  }
+
+  if (!rlang::is_bool(retry_no_hits)) {
+    cli::cli_abort("{.arg retry_no_hits} must be {.val TRUE} or {.val FALSE}.")
+  }
+
   # Stop early if the input already has a column this function appends
   orig_col_names <- names(input_data)
   clashing <- intersect(orig_col_names, c(.verify_output_cols, ".orig_row"))
@@ -187,15 +243,17 @@ verify_chem_identifiers <- function(
       return(.comptox_na_template[0, ])
     }
 
+    # Suggestions are handled (and cross-checked) in step 3 below
     results <- comptox_chem_search(
       ids,
-      api_key       = api_key,
-      batch         = batch,
-      chunk_size    = chunk_size,
-      rate_limit    = rate_limit,
-      retry_no_hits = TRUE,
-      max_active    = max_active,
-      progress      = progress
+      api_key            = api_key,
+      batch              = batch,
+      chunk_size         = chunk_size,
+      rate_limit         = rate_limit,
+      retry_no_hits      = retry_no_hits,
+      max_active         = max_active,
+      progress           = progress,
+      search_suggestions = FALSE
     )
 
     return(results)
@@ -227,6 +285,11 @@ verify_chem_identifiers <- function(
 
   initial_results <- run_comptox(all_ids)
 
+  # Identifiers whose CompTox search request failed (not the same as "not
+  # found"); more likely with retry_no_hits = FALSE, as failed batches are not
+  # retried with GET
+  failed_ids <- initial_results$input_term[initial_results$search_status %in% "error"]
+
   direct_hits <- initial_results |>
     dplyr::filter(!is.na(.data$dtxsid)) |>
     dplyr::distinct(input_term = .data$input_term, key = .data$dtxsid) |>
@@ -236,7 +299,7 @@ verify_chem_identifiers <- function(
 
   # One row per (unmatched identifier x suggested name)
   sugg_map <- initial_results |>
-    dplyr::filter(is.na(.data$dtxsid), !is.na(.data$suggestions)) |>
+    dplyr::filter(search_suggestions, is.na(.data$dtxsid), !is.na(.data$suggestions)) |>
     dplyr::distinct(.data$input_term, .data$suggestions) |>
     dplyr::mutate(
       suggestion_term = stringr::str_split(.data$suggestions, stringr::fixed(" | "))
@@ -262,7 +325,7 @@ verify_chem_identifiers <- function(
       by = dplyr::join_by("suggestion_term"),
       relationship = "many-to-many"
     ) |>
-    dplyr::distinct(.data$input_term, .data$key) |>
+    dplyr::distinct(.data$input_term, .data$key, .data$suggestion_term) |>
     dplyr::mutate(tier = 2L)
 
   ## 4. PubChem fallback ----
@@ -277,13 +340,31 @@ verify_chem_identifiers <- function(
     )
     pubchem_results <- pubchem_dtxsid_search(
       unresolved_ids,
-      rate_limit = pubchem_rate_limit,
-      max_active = max_active,
-      progress   = progress
+      rate_limit      = pubchem_rate_limit,
+      max_active      = max_active,
+      progress        = progress,
+      return_synonyms = TRUE
     )
   }
 
   pubchem_found <- dplyr::filter(pubchem_results, .data$search_status == "found")
+
+  # Normalised PubChem synonyms of each identifier's compound, for checking
+  # the other identifiers in the same row (step 5)
+  pubchem_synonym_sets <- tibble::tibble(
+    .id_value   = character(),
+    pubchem_cid = integer(),
+    synonym_set = list()
+  )
+
+  if ("synonyms" %in% names(pubchem_found)) {
+    pubchem_synonym_sets <- pubchem_found |>
+      dplyr::transmute(
+        .id_value = .data$input_term,
+        pubchem_cid = .data$pubchem_cid,
+        synonym_set = purrr::map(.data$synonyms, normalise_identifier)
+      )
+  }
 
   # PubChem compounds with DTXSID synonyms (possibly several)
   pubchem_dtxsid_hits <- pubchem_found |>
@@ -375,12 +456,38 @@ verify_chem_identifiers <- function(
       keys = purrr::map(.data$resolution, "keys"),
       via = purrr::map_chr(.data$resolution, "via")
     ) |>
+    # PubChem cross-check: an identifier resolved through PubChem whose
+    # compound lists another identifier of the row as a synonym is taken to
+    # agree with it (see Details)
+    confirm_by_pubchem_synonyms(pubchem_synonym_sets) |>
     dplyr::left_join(pubchem_notes, by = dplyr::join_by(".id_value")) |>
     dplyr::mutate(
-      via_note = dplyr::if_else(
-        .data$via %in% "pubchem",
-        stringr::str_c("pubchem, ", .data$pubchem_note),
-        .data$via
+      # Suggested name(s) that gave the chemical, for identifiers resolved
+      # through a CompTox suggestion
+      suggestion_used = purrr::pmap_chr(
+        list(.data$.id_value, .data$keys, .data$via),
+        \(id_value, keys, via) {
+          if (!via %in% "comptox_suggestion") {
+            return(NA_character_)
+          }
+          is_used <- sugg_hits$input_term == id_value & sugg_hits$key %in% keys
+          used <- sugg_hits$suggestion_term[is_used]
+          return(stringr::str_c(unique(used), collapse = " | "))
+        }
+      ),
+      via_note = dplyr::case_when(
+        .data$via %in% "comptox_suggestion" ~
+          stringr::str_c("comptox_suggestion '", .data$suggestion_used, "'"),
+        .data$via %in% "pubchem" ~ stringr::str_c("pubchem, ", .data$pubchem_note),
+        .data$via %in% "pubchem_synonym" ~ stringr::str_c("pubchem synonym: ", .data$synonym_note),
+        .default = .data$via
+      ),
+      # Unresolved identifiers whose CompTox request failed are labelled
+      # apart from ones CompTox does not know, so they can be searched again
+      unresolved_note = dplyr::if_else(
+        .data$.id_value %in% failed_ids,
+        "search failed (search again)",
+        "unresolved"
       ),
       detail = dplyr::if_else(
         lengths(.data$keys) > 0L,
@@ -389,7 +496,7 @@ verify_chem_identifiers <- function(
           purrr::map_chr(.data$keys, \(keys) stringr::str_c(keys, collapse = " / ")),
           " (", .data$via_note, ")"
         ),
-        stringr::str_c(.data$.id_col, " '", .data$.id_value, "' -> unresolved")
+        stringr::str_c(.data$.id_col, " '", .data$.id_value, "' -> ", .data$unresolved_note)
       )
     )
 
@@ -482,9 +589,20 @@ verify_chem_identifiers <- function(
     ) |>
     dplyr::rename(key = "keys")
 
+  # Suggested name(s) that gave each (input row x chemical)
+  suggestion_lookup <- id_resolved |>
+    dplyr::filter(!is.na(.data$suggestion_used)) |>
+    dplyr::select(".orig_row", "keys", "suggestion_used") |>
+    tidyr::unnest(cols = "keys") |>
+    dplyr::summarise(
+      comptox_suggestion = stringr::str_c(unique(.data$suggestion_used), collapse = " | "),
+      .by = c(".orig_row", "keys")
+    ) |>
+    dplyr::rename(key = "keys")
+
   # PubChem data for chemicals resolved through PubChem
   pubchem_lookup <- id_resolved |>
-    dplyr::filter(.data$via %in% "pubchem") |>
+    dplyr::filter(.data$via %in% c("pubchem", "pubchem_synonym")) |>
     dplyr::select(".orig_row", ".id_value", "keys") |>
     tidyr::unnest(cols = "keys") |>
     dplyr::inner_join(
@@ -509,6 +627,7 @@ verify_chem_identifiers <- function(
     ) |>
     tidyr::unnest(cols = "key") |>
     dplyr::left_join(via_lookup, by = dplyr::join_by(".orig_row", "key")) |>
+    dplyr::left_join(suggestion_lookup, by = dplyr::join_by(".orig_row", "key")) |>
     dplyr::left_join(pubchem_lookup, by = dplyr::join_by(".orig_row", "key")) |>
     dplyr::mutate(
       is_inchikey_key = stringr::str_starts(.data$key, stringr::fixed(.inchikey_key_prefix)) %in% TRUE,
@@ -595,4 +714,114 @@ has_disjoint_sets <- function(key_sets) {
   )
 
   return(any(is_disjoint))
+}
+
+
+# Identifiers in a comparable form: lower case, single spaces, and CASRNs in
+# standard form (so "0147027-10-9" matches "147027-10-9")
+normalise_identifier <- function(identifiers) {
+  identifiers <- stringr::str_to_lower(stringr::str_squish(as.character(identifiers)))
+
+  is_casrn_like <- stringr::str_detect(identifiers, "^[0-9][0-9-]*$") %in% TRUE
+  identifiers[is_casrn_like] <- standardise_casrn(identifiers[is_casrn_like])
+
+  return(identifiers)
+}
+
+# Cross-check identifiers resolved through PubChem against the PubChem
+# synonyms of their compound. For an identifier resolved through PubChem
+# (the "PubChem identifier") and another identifier of the same row whose
+# value is one of the compound's synonyms:
+#   * if the other identifier resolved to different chemicals, the PubChem
+#     identifier takes the other identifier's chemicals (PubChem confirms they
+#     name the same substance; CompTox's record is preferred);
+#   * if the other identifier did not resolve, it takes the PubChem
+#     identifier's chemicals.
+# Either way the changed identifier gets via = "pubchem_synonym" and a
+# synonym_note saying which CID listed which identifier.
+confirm_by_pubchem_synonyms <- function(id_resolved, pubchem_synonym_sets) {
+  id_resolved <- dplyr::mutate(id_resolved, synonym_note = NA_character_)
+
+  if (!nrow(pubchem_synonym_sets)) {
+    return(id_resolved)
+  }
+
+  # Only rows with a PubChem-resolved identifier and at least one other
+  # identifier can change
+  rows_to_check <- id_resolved |>
+    dplyr::filter(
+      any(.data$via %in% "pubchem") & dplyr::n() > 1L,
+      .by = ".orig_row"
+    ) |>
+    dplyr::pull(".orig_row") |>
+    unique()
+
+  if (!length(rows_to_check)) {
+    return(id_resolved)
+  }
+
+  rows_ids <- dplyr::filter(id_resolved, .data$.orig_row %in% rows_to_check)
+
+  checked <- split(rows_ids, rows_ids$.orig_row) |>
+    purrr::map(\(row_ids) check_row_synonyms(row_ids, pubchem_synonym_sets)) |>
+    purrr::list_rbind()
+
+  id_resolved <- id_resolved |>
+    dplyr::filter(!.data$.orig_row %in% rows_to_check) |>
+    dplyr::bind_rows(checked) |>
+    dplyr::arrange(.data$.orig_row)
+
+  return(id_resolved)
+}
+
+# Synonym cross-check for the identifiers of one input row
+check_row_synonyms <- function(row_ids, pubchem_synonym_sets) {
+  row_values <- normalise_identifier(row_ids$.id_value)
+
+  # Identifiers as resolved before any change in this row, so the outcome
+  # does not depend on the order of the columns
+  original_keys <- row_ids$keys
+  original_via <- row_ids$via
+
+  for (pubchem_idx in which(original_via %in% "pubchem")) {
+    synonym_info <- dplyr::filter(
+      pubchem_synonym_sets,
+      .data$.id_value == row_ids$.id_value[[pubchem_idx]]
+    )
+
+    if (!nrow(synonym_info)) {
+      next
+    }
+
+    synonym_set <- synonym_info$synonym_set[[1]]
+    cid <- synonym_info$pubchem_cid[[1]]
+
+    for (other_idx in setdiff(seq_len(nrow(row_ids)), pubchem_idx)) {
+      if (!row_values[[other_idx]] %in% synonym_set) {
+        next
+      }
+
+      other_keys <- original_keys[[other_idx]]
+      pubchem_keys <- original_keys[[pubchem_idx]]
+      note <- stringr::str_c(
+        "CID ", cid, " lists ", row_ids$.id_col[[other_idx]], " '",
+        row_ids$.id_value[[other_idx]], "' as a synonym"
+      )
+
+      if (length(other_keys) && !length(intersect(pubchem_keys, other_keys))) {
+        row_ids$keys[[pubchem_idx]] <- other_keys
+        row_ids$via[[pubchem_idx]] <- "pubchem_synonym"
+        row_ids$synonym_note[[pubchem_idx]] <- note
+      } else if (!length(other_keys)) {
+        row_ids$keys[[other_idx]] <- pubchem_keys
+        row_ids$via[[other_idx]] <- "pubchem_synonym"
+        row_ids$synonym_note[[other_idx]] <- stringr::str_c(
+          "listed by CID ", cid, " (", row_ids$.id_col[[pubchem_idx]], " '",
+          row_ids$.id_value[[pubchem_idx]], "')"
+        )
+      }
+    }
+  }
+
+  return(row_ids)
 }

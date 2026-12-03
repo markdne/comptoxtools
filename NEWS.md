@@ -30,6 +30,32 @@
   agreement check and are looked up in CompTox; PubChem compounds without a
   DTXSID are searched in CompTox by InChIKey, and otherwise keyed on their
   InChIKey.
+* `verify_chem_identifiers()` gains a `comptox_suggestion` column holding the
+  CompTox suggested name(s) that identified the chemical when an identifier
+  was resolved through a suggestion; `resolution_detail` shows it too, e.g.
+  `(comptox_suggestion 'LOSSBMNCLJUFRY-UHFFFAOYSA-N')`.
+* `verify_chem_identifiers()` cross-checks identifiers resolved through
+  PubChem against their compound's PubChem synonyms. When another identifier
+  of the row (e.g. the CASRN) is listed as a synonym, the row no longer
+  disagrees just because CompTox and PubChem draw the substance differently:
+  the PubChem-resolved identifier takes the other identifier's CompTox
+  chemical (or, if that identifier did not resolve, lends it the PubChem
+  compound). These identifiers have `resolved_via = "pubchem_synonym"` and
+  the CID and synonym are named in `resolution_detail`.
+* `pubchem_dtxsid_search()` gains `return_synonyms` (default `FALSE`) to add
+  a list-column of every PubChem synonym of each compound.
+* `comptox_chem_search()` gains `search_suggestions` (default `FALSE`). When
+  `TRUE`, the API's suggested names for unmatched identifiers are searched
+  too, and matches replace the unmatched row with `search_status =
+  "found_via_suggestion"` and the suggestion in the new `matched_suggestion`
+  column. `verify_chem_identifiers()` gains `search_suggestions` (default
+  `TRUE`, the previous behaviour) to switch off its own suggestion step, which
+  only accepts a suggestion when another identifier in the row confirms it.
+* `verify_chem_identifiers()` gains `retry_no_hits` (default `TRUE`, the
+  previous behaviour). Set it to `FALSE` to verify with the batch `POST`
+  search only, without retrying missed identifiers through individual `GET`
+  requests. Identifiers whose CompTox request failed are now shown as
+  `"search failed (search again)"` in `resolution_detail`, not `"unresolved"`.
 * New `comptox_chem_details()` replaces `get_struc_from_id()`: the same
   DTXSID / DTXCID detail search with the same `results_type` choices and
   preferred column order, plus httr2 retries and rate limiting. Remove

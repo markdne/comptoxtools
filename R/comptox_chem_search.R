@@ -3,7 +3,7 @@
 .comptox_output_cols <- c(
   "input_term", "dtxsid", "dtxcid", "casrn", "preferredName", "smiles",
   "isMarkush", "hasStructureImage", "searchName", "searchValue", "rank",
-  "suggestions", "search_status"
+  "suggestions", "matched_suggestion", "search_status"
 )
 
 # One-row template of typed NAs, used for unmatched identifiers and to fill
@@ -20,8 +20,9 @@
   searchName        = NA_character_,
   searchValue       = NA_character_,
   rank              = NA_integer_,
-  suggestions       = NA_character_,
-  search_status     = NA_character_
+  suggestions        = NA_character_,
+  matched_suggestion = NA_character_,
+  search_status      = NA_character_
 )
 
 #' Search the EPA CompTox Chemicals Dashboard API for chemical identifiers
@@ -43,12 +44,15 @@
 #' exponential back-off for up to two minutes.
 #'
 #' When an identifier cannot be matched the API may return candidate names in
-#' the `suggestions` column, which can be passed back to this function:
-#'
-#' ```r
-#' no_hits <- dplyr::filter(results, is.na(dtxsid), !is.na(suggestions))
-#' retry <- comptox_chem_search(no_hits$suggestions, api_key = key)
-#' ```
+#' the `suggestions` column (e.g. `"Benzene"` for `"Benzen"`). With
+#' `search_suggestions = TRUE` those names are searched too (one level deep,
+#' always as exact matches) and each suggestion that matches a chemical
+#' replaces the identifier's unmatched row, with `search_status =
+#' "found_via_suggestion"` and the suggestion in `matched_suggestion`.
+#' Suggestions are close spellings, not confirmed synonyms, so review these
+#' rows before relying on them. [verify_chem_identifiers()] offers a safer
+#' alternative: it accepts a suggestion only when another identifier in the
+#' same row confirms it.
 #'
 #' @param input_data A data frame or a character vector of chemical
 #'   identifiers.
@@ -75,17 +79,25 @@
 #'   Default is `5`.
 #' @param progress Logical or string. Show a progress bar (a string names the
 #'   bar). Default is `interactive()`.
+#' @param search_suggestions Logical. If `TRUE`, the names in the
+#'   `suggestions` column of unmatched identifiers are searched as well (see
+#'   Description). Default is `FALSE`.
 #'
 #' @returns A tibble with one or more rows per input identifier and columns
 #'   `input_term`, `dtxsid`, `dtxcid`, `casrn`, `preferredName`, `smiles`,
 #'   `isMarkush`, `hasStructureImage`, `searchName`, `searchValue`, `rank`,
-#'   `suggestions` and `search_status`. `suggestions` holds a `" | "`-separated
-#'   string of candidate names for unmatched identifiers. `search_status` is
-#'   `"found"`, `"not_found"` (the API answered but found nothing) or
-#'   `"error"` (the request failed after retries); identifiers with status
-#'   `"error"` should be searched again rather than treated as absent from
-#'   CompTox. Every input identifier appears in the output. An empty tibble
-#'   with these columns is returned when there are no usable identifiers.
+#'   `suggestions`, `matched_suggestion` and `search_status`:
+#'   * `suggestions`: a `" | "`-separated string of candidate names for
+#'     unmatched identifiers.
+#'   * `matched_suggestion`: the suggested name that gave the match (only with
+#'     `search_suggestions = TRUE`).
+#'   * `search_status`: `"found"`, `"found_via_suggestion"`, `"not_found"` (the
+#'     API answered but found nothing) or `"error"` (the request failed after
+#'     retries). Identifiers with status `"error"` should be searched again
+#'     rather than treated as absent from CompTox.
+#'
+#'   Every input identifier appears in the output. An empty tibble with these
+#'   columns is returned when there are no usable identifiers.
 #'
 #' @export
 #'
@@ -101,6 +113,9 @@
 #'
 #' # Character vector, individual GET requests
 #' results <- comptox_chem_search(c("100-00-5", "100-01-6"), batch = FALSE)
+#'
+#' # Also search the API's suggested names for unmatched identifiers
+#' results <- comptox_chem_search(c("Benzen", "Toluene"), search_suggestions = TRUE)
 #' }
 comptox_chem_search <- function(
     input_data,
@@ -112,8 +127,9 @@ comptox_chem_search <- function(
     rate_limit    = 0,
     sorted        = TRUE,
     retry_no_hits = TRUE,
-    max_active    = 5L,
-    progress      = interactive()
+    max_active         = 5L,
+    progress           = interactive(),
+    search_suggestions = FALSE
 ) {
 
   ## Input validation ----
@@ -137,6 +153,10 @@ comptox_chem_search <- function(
   chunk_size <- check_count(chunk_size)
   max_active <- check_count(max_active)
   rate_limit <- check_rate_limit(rate_limit)
+
+  if (!rlang::is_bool(search_suggestions)) {
+    cli::cli_abort("{.arg search_suggestions} must be {.val TRUE} or {.val FALSE}.")
+  }
 
   ## Extract and sanitise unique identifiers ----
 
@@ -263,6 +283,21 @@ comptox_chem_search <- function(
     }
   }
 
+  ## Search the suggested names of unmatched identifiers ----
+
+  if (search_suggestions) {
+    results <- add_suggestion_hits(
+      results,
+      api_key       = api_key,
+      batch         = batch,
+      chunk_size    = chunk_size,
+      rate_limit    = rate_limit,
+      retry_no_hits = retry_no_hits,
+      max_active    = max_active,
+      progress      = progress
+    )
+  }
+
   ## Report failed requests ----
 
   n_error <- sum(results$search_status == "error")
@@ -279,6 +314,80 @@ comptox_chem_search <- function(
   if (sorted) {
     results <- dplyr::arrange(results, match(.data$input_term, chem_ids))
   }
+
+  return(results)
+}
+
+# Search the suggested names of unmatched identifiers (exact matches, one
+# level deep) and replace each unmatched row with the rows of the suggestions
+# that matched. Identifiers whose suggestions match nothing keep their row.
+add_suggestion_hits <- function(
+    results,
+    api_key,
+    batch,
+    chunk_size,
+    rate_limit,
+    retry_no_hits,
+    max_active,
+    progress
+) {
+  # One row per (unmatched identifier x suggested name)
+  sugg_map <- results |>
+    dplyr::filter(is.na(.data$dtxsid), !is.na(.data$suggestions)) |>
+    dplyr::distinct(.data$input_term, .data$suggestions) |>
+    dplyr::mutate(
+      matched_suggestion = stringr::str_split(.data$suggestions, stringr::fixed(" | "))
+    ) |>
+    tidyr::unnest(cols = "matched_suggestion") |>
+    dplyr::mutate(matched_suggestion = stringr::str_squish(.data$matched_suggestion)) |>
+    dplyr::filter(nzchar(.data$matched_suggestion))
+
+  if (!nrow(sugg_map)) {
+    return(results)
+  }
+
+  n_suggestions <- dplyr::n_distinct(sugg_map$matched_suggestion)
+  n_unmatched <- dplyr::n_distinct(sugg_map$input_term)
+
+  cli::cli_inform(
+    "Searching {n_suggestions} suggested name{?s} for {n_unmatched} unmatched identifier{?s}."
+  )
+
+  sugg_results <- comptox_chem_search(
+    unique(sugg_map$matched_suggestion),
+    search_type        = "equal_to",
+    api_key            = api_key,
+    batch              = batch,
+    chunk_size         = chunk_size,
+    rate_limit         = rate_limit,
+    sorted             = FALSE,
+    retry_no_hits      = retry_no_hits,
+    max_active         = max_active,
+    progress           = progress,
+    search_suggestions = FALSE
+  )
+
+  # Chemical data from the suggestion's search; identifier, suggestions and
+  # status from the original identifier
+  sugg_hits <- sugg_map |>
+    dplyr::inner_join(
+      sugg_results |>
+        dplyr::filter(!is.na(.data$dtxsid)) |>
+        dplyr::select(-"suggestions", -"matched_suggestion", -"search_status") |>
+        dplyr::rename(matched_suggestion = "input_term"),
+      by = dplyr::join_by("matched_suggestion"),
+      relationship = "many-to-many"
+    ) |>
+    dplyr::mutate(search_status = "found_via_suggestion") |>
+    fill_comptox_cols()
+
+  if (!nrow(sugg_hits)) {
+    return(results)
+  }
+
+  results <- results |>
+    dplyr::filter(!.data$input_term %in% sugg_hits$input_term) |>
+    dplyr::bind_rows(sugg_hits)
 
   return(results)
 }
@@ -300,7 +409,8 @@ fill_comptox_cols <- function(results) {
     dplyr::mutate(
       dplyr::across(
         dplyr::all_of(c("input_term", "dtxsid", "dtxcid", "casrn", "preferredName", "smiles",
-                        "searchName", "searchValue", "suggestions", "search_status")),
+                        "searchName", "searchValue", "suggestions", "matched_suggestion",
+                        "search_status")),
         as.character
       ),
       dplyr::across(dplyr::all_of(c("isMarkush", "hasStructureImage")), as.logical),
