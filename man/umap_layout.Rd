@@ -8,7 +8,7 @@ umap_layout(
   df,
   n_neighbours,
   source_info = NULL,
-  rowname_name = identifier,
+  rowname_name = "identifier",
   join_by_col = NULL,
   source_col = NULL
 )
@@ -31,9 +31,8 @@ and \code{source_col}. The label is joined to the layout tibble using
 the row-identifier column.}
 }}
 
-\item{rowname_name}{<\code{\link[rlang:args_data_masking]{data-masked}}> Unquoted
-name to give the column that holds the row names of the layout matrix.
-Default is \code{identifier}.}
+\item{rowname_name}{Name to give the column that holds the row names of
+the layout matrix, bare or quoted. Default is \code{"identifier"}.}
 
 \item{join_by_col}{<\code{\link[rlang:args_data_masking]{data-masked}}> Unquoted
 name of the column in \code{source_info} to match against the

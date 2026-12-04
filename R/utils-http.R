@@ -95,9 +95,6 @@ resp_json <- function(resp) {
   return(parsed)
 }
 
-# An empty list in place of NULL (e.g. an empty response body)
-null_to_list <- function(x) if (is.null(x)) list() else x
-
 # Split a vector into chunks of at most `chunk_size` elements
 chunk_vector <- function(x, chunk_size) {
   chunks <- split(x, ceiling(seq_along(x) / chunk_size))

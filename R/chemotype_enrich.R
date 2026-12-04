@@ -79,7 +79,7 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
   
   data_prep <- x |>
     dplyr::rename(endpoint = {{ endpoint_of_interest }}) |>
-    tidyr::drop_na(endpoint) |>
+    tidyr::drop_na(dplyr::all_of("endpoint")) |>
     janitor::remove_constant(na.rm = TRUE)
   
   chemotype_cols <- setdiff(names(data_prep), "endpoint")
@@ -105,7 +105,7 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
     combo_dfs <- purrr::map(
       combo_sizes[combo_sizes > 1L],
       function(k) {
-        combos <- combn(chemotype_cols, k, simplify = FALSE)
+        combos <- utils::combn(chemotype_cols, k, simplify = FALSE)
         purrr::map(combos, function(cols) {
           tibble::tibble(
             !!paste(cols, collapse = " & ") := as.integer(
@@ -121,7 +121,7 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
       dplyr::bind_cols(data_prep, combo_dfs)
     } else {
       # Return only combination columns (no individual chemotypes)
-      dplyr::bind_cols(dplyr::select(data_prep, endpoint), combo_dfs)
+      dplyr::bind_cols(dplyr::select(data_prep, dplyr::all_of("endpoint")), combo_dfs)
     }
   }
   
@@ -131,15 +131,15 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
   nested_data <- data_prep |>
     janitor::remove_constant(na.rm = TRUE) |>
     tidyr::pivot_longer(
-      cols      = -endpoint,
+      cols      = -dplyr::all_of("endpoint"),
       names_to  = "chemotype",
       values_to = "CT_count"
     ) |>
     # Factor with 1 as first level: required for correct conf_mat / yardstick orientation
     dplyr::mutate(
-      dplyr::across(where(is.numeric), ~ factor(.x, levels = c(1, 0)))
+      dplyr::across(dplyr::where(is.numeric), ~ factor(.x, levels = c(1, 0)))
     ) |>
-    dplyr::group_by(chemotype) |>
+    dplyr::group_by(.data$chemotype) |>
     tidyr::nest()
   
   # --- Per-chemotype enrichment (parallelised) --------------------------------
@@ -151,8 +151,8 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
     function(chem_data) {
       cm <- yardstick::conf_mat(
         chem_data,
-        truth    = endpoint,
-        estimate = CT_count,
+        truth    = "endpoint",
+        estimate = "CT_count",
         dnn      = c("chemotype", "endpoint")
       )
       
@@ -160,18 +160,18 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
       tidy_cm <- broom::tidy(cm) |>
         dplyr::mutate(
           name = dplyr::case_when(
-            name == "cell_1_1" ~ "TP",
-            name == "cell_2_1" ~ "FN",
-            name == "cell_1_2" ~ "FP",
-            name == "cell_2_2" ~ "TN"
+            .data$name == "cell_1_1" ~ "TP",
+            .data$name == "cell_2_1" ~ "FN",
+            .data$name == "cell_1_2" ~ "FP",
+            .data$name == "cell_2_2" ~ "TN"
           )
         ) |>
-        tidyr::pivot_wider(names_from = name, values_from = value)
+        tidyr::pivot_wider(names_from = "name", values_from = "value")
       
       # Yardstick summary metrics (sensitivity, specificity, MCC, etc.)
       summary_tbl <- summary(cm) |>
-        dplyr::select(-.estimator) |>
-        tidyr::pivot_wider(names_from = .metric, values_from = .estimate)
+        dplyr::select(-dplyr::all_of(".estimator")) |>
+        tidyr::pivot_wider(names_from = ".metric", values_from = ".estimate")
       
       odds <- stats::fisher.test(cm$table, alternative = alt_hypothesis) |>
         broom::tidy()
@@ -187,25 +187,27 @@ chemotype_enrichment <- function(x, endpoint_of_interest,
   # --- Assemble and finalise output -------------------------------------------
   
   enrichments <- dplyr::bind_cols(
-    dplyr::select(nested_data, chemotype),
+    dplyr::select(nested_data, dplyr::all_of("chemotype")),
     dplyr::bind_rows(per_ct_results)
   ) |>
-    dplyr::rename(OR = estimate) |>
-    dplyr::mutate(CT_total = TP + FP) |>
-    dplyr::mutate(p.value_adj = stats::p.adjust(p.value, method = adjust_method)) |>
+    dplyr::rename(OR = dplyr::all_of("estimate")) |>
+    dplyr::mutate(CT_total = .data$TP + .data$FP) |>
+    dplyr::mutate(p.value_adj = stats::p.adjust(.data$p.value, method = adjust_method)) |>
     dplyr::select(
-      chemotype, CT_total, TP, FN, FP, TN, OR, p.value, p.value_adj,
-      mcc, sens, spec, bal_accuracy, precision, recall,
-      f_meas, ppv, npv, conf.low, conf.high
+      dplyr::all_of(c(
+        "chemotype", "CT_total", "TP", "FN", "FP", "TN", "OR", "p.value", "p.value_adj",
+        "mcc", "sens", "spec", "bal_accuracy", "precision", "recall",
+        "f_meas", "ppv", "npv", "conf.low", "conf.high"
+      ))
     ) |>
-    dplyr::arrange(dplyr::desc(OR), p.value)
+    dplyr::arrange(dplyr::desc(.data$OR), .data$p.value)
   
   # Add n_chemotypes column when combination enrichments are included in results
   if (max(combo_sizes) > 1L) {
     enrichments <- enrichments |>
       dplyr::mutate(
-        n_chemotypes = stringr::str_count(chemotype, " & ") + 1L,
-        .after        = chemotype
+        n_chemotypes = stringr::str_count(.data$chemotype, " & ") + 1L,
+        .after        = "chemotype"
       )
   }
   
@@ -349,7 +351,7 @@ multi_assay_enrichment <- function(hitcalls,
 #'
 #' @export
 #'
-#' @importFrom dplyr all_of distinct if_else join_by left_join mutate n_distinct pick pull select
+#' @importFrom dplyr all_of distinct if_else join_by left_join mutate n_distinct pull select
 #' @importFrom glue glue
 #' @importFrom progressr progressor
 #' @importFrom stringr str_remove
@@ -436,21 +438,22 @@ condensed_toxprint_enrichment <- function(toxprints_data,
       values_to = "presence"
     ) |>
     dplyr::left_join(
-      dplyr::select(tox_levels_data, toxprint_chemotype_name_original, dplyr::all_of(chemotype_level_col)),
+      dplyr::select(
+        tox_levels_data,
+        dplyr::all_of(c("toxprint_chemotype_name_original", chemotype_level_col))
+      ),
       by = dplyr::join_by("toxprint" == "toxprint_chemotype_name_original")
     ) |>
     dplyr::mutate(
-      tp_presence = max(presence),
+      tp_presence = max(.data$presence),
       .by = tidyselect::all_of(c(id_cols, chemotype_level_col))
     ) |>
-    dplyr::distinct(
-      dplyr::pick(tidyselect::all_of(c(id_cols, chemotype_level_col))),
-      tp_presence
-    ) |>
+    dplyr::select(dplyr::all_of(c(id_cols, chemotype_level_col, "tp_presence"))) |>
+    dplyr::distinct() |>
     tidyr::pivot_wider(
       id_cols     = tidyselect::all_of(id_cols),
       names_from  = dplyr::all_of(chemotype_level_col),
-      values_from = tp_presence
+      values_from = "tp_presence"
     ) |>
     dplyr::left_join(endpoint_data, by = id_cols)  # rejoin endpoint column
   
@@ -475,7 +478,7 @@ condensed_toxprint_enrichment <- function(toxprints_data,
       ) |>
       dplyr::select(-dplyr::all_of(c(id_cols, enrichment_target_col))) |>
       chemotype_enrichment(
-        endpoint_of_interest = col_for_enrichment,
+        endpoint_of_interest = dplyr::all_of("col_for_enrichment"),
         ...
       )
   }
@@ -483,6 +486,6 @@ condensed_toxprint_enrichment <- function(toxprints_data,
   enriched_toxprints |>
     dplyr::mutate(
       toxprint_level = stringr::str_remove(chemotype_level_col, "_full"),
-      .before = chemotype
+      .before = "chemotype"
     )
 }

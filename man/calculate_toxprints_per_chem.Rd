@@ -6,10 +6,10 @@
 \usage{
 calculate_toxprints_per_chem(
   toxprint_data,
-  tox_levels_data = toxprint_levels,
+  tox_levels_data = comptoxtools::toxprint_levels,
   toxprint_level = 5,
-  dataset_id_col = dataset,
-  chem_id_col = CASRN
+  dataset_id_col = "dataset",
+  chem_id_col = "CASRN"
 )
 }
 \arguments{
@@ -17,19 +17,17 @@ calculate_toxprints_per_chem(
 chemical ID column, and binary ToxPrint columns (1 = present, 0 = absent).}
 
 \item{tox_levels_data}{A data frame/tibble containing the ToxPrint naming
-hierarchy. Defaults to the bundled \code{\link{toxprint_levels}} dataset
-shipped with the package — users do not need to supply this separately.}
+hierarchy. Defaults to the bundled \link{toxprint_levels} dataset shipped with
+the package — users do not need to supply this separately.}
 
 \item{toxprint_level}{Integer specifying the ToxPrint hierarchy level to
 aggregate to (2–5). Defaults to \code{5}.}
 
-\item{dataset_id_col}{<\code{\link[rlang:args_data_masking]{data-masked}}> Unquoted
-name of the column in \code{toxprint_data} that identifies the dataset.
-Defaults to \code{dataset}.}
+\item{dataset_id_col}{Name of the column in \code{toxprint_data} that identifies
+the dataset, bare or quoted. Default is \code{"dataset"}.}
 
-\item{chem_id_col}{<\code{\link[rlang:args_data_masking]{data-masked}}> Unquoted name
-of the column in \code{toxprint_data} that identifies each chemical.
-Defaults to \code{CASRN}.}
+\item{chem_id_col}{Name of the column in \code{toxprint_data} that identifies
+each chemical, bare or quoted. Default is \code{"CASRN"}.}
 }
 \value{
 A tibble with one row per unique dataset × chemical × level-name

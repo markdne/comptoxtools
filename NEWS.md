@@ -1,11 +1,13 @@
-# (next version)
+# comptoxtools 0.1.0.9000
 
 ## Breaking changes
 
 * All web requests now use httr2 instead of httr, furrr and progressr.
   Requests run concurrently through `httr2::req_perform_parallel()`, so a
-  `future` plan is no longer needed (or used). Add `httr2 (>= 1.1.1)` to
-  Imports; drop httr, furrr and progressr if nothing else uses them.
+  `future` plan is no longer needed (or used) by the search functions.
+  `httr2 (>= 1.1.1)` is now in Imports.
+* `get_struc_from_id()` has been removed; use `comptox_chem_details()`
+  instead (see below).
 * `rate_limit` is now the minimum number of seconds between requests across
   *all* concurrent requests, not per worker. `pubchem_dtxsid_search()`'s
   default of `0.2` therefore keeps to PubChem's 5 requests per second however
@@ -58,8 +60,7 @@
   `"search failed (search again)"` in `resolution_detail`, not `"unresolved"`.
 * New `comptox_chem_details()` replaces `get_struc_from_id()`: the same
   DTXSID / DTXCID detail search with the same `results_type` choices and
-  preferred column order, plus httr2 retries and rate limiting. Remove
-  `get_struc_from_id()` (or make it a thin wrapper). Differences from
+  preferred column order, plus httr2 retries and rate limiting. Differences from
   `get_struc_from_id()`:
   * Columns are *reordered* rather than selected, so fields missing from the
     preferred order (e.g. ones EPA adds later) are kept after the listed
@@ -109,3 +110,8 @@
 * `pubchem_dtxsid_search()` sends identifiers in the request body, so names
   containing `/` or other URL-reserved characters work.
 * Undeclared-global NOTEs from `R CMD check` fixed.
+* The column arguments of `calculate_toxprint_proportion()`,
+  `calculate_toxprints_per_chem()` (`dataset_id_col`, `chem_id_col`),
+  `umap_layout()` (`rowname_name`) and `umap_plot()` (`source_col`) now accept
+  bare or quoted names; their defaults are written as strings (e.g.
+  `"dataset"`). Results are unchanged.
