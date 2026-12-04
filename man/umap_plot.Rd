@@ -7,7 +7,7 @@
 umap_plot(
   umap_data,
   title,
-  source_col = dataset,
+  source_col = "dataset",
   bottom_source = NULL,
   colours = NULL,
   point_alpha = 1,
@@ -25,9 +25,8 @@ umap_plot(
 
 \item{title}{Character. Plot title.}
 
-\item{source_col}{<\code{\link[dplyr:dplyr_data_masking]{data-masking}}> Unquoted
-name of the column in \code{umap_data} that contains the data-source
-labels. Default is \code{dataset}.}
+\item{source_col}{Name of the column in \code{umap_data} that contains the
+data-source labels, bare or quoted. Default is \code{"dataset"}.}
 
 \item{bottom_source}{Character. Value in \code{source_col} whose points
 should be rendered first (i.e. appear behind all other points). If
@@ -68,6 +67,9 @@ impose the given order, then converted back to character. For example,
 \code{list(dataset = c("GroupA", "GroupB", "GroupC"))} will sort rows so
 that GroupA points are drawn first (bottom), followed by GroupB, then
 GroupC (top).}
+
+\item{point_size}{Numeric. Size of the plotted points, passed to
+\code{\link[ggplot2:geom_point]{ggplot2::geom_point()}}. Default is \code{1.5}.}
 
 \item{...}{Additional aesthetics passed to \code{\link[ggplot2]{aes}}, e.g.
 \code{shape = some_column}.}

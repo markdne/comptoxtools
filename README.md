@@ -21,7 +21,7 @@ Most functions require a CompTox Dashboard API key. Register for free at <https:
 |---|---|
 | `comptox_chem_search()` | Search by name, CAS-RN, DTXSID, or any identifier |
 | `deduplicate_chem_results()` | Collapse duplicates when multiple ID columns map to the same chemical |
-| `get_struc_from_dtxsid()` | Retrieve structural/physico-chemical properties by DTXSID or DTXCID |
+| `comptox_chem_details()` | Retrieve structural/physico-chemical properties by DTXSID or DTXCID |
 | `get_structure_image()` | Fetch PNG or SVG structure images |
 | `convert_date_to_casrn()` | Recover CAS-RNs that Excel mis-formatted as dates |
 
@@ -61,8 +61,9 @@ deduped <- deduplicate_chem_results(
 ### Retrieve structural properties
 
 ```r
-props <- get_struc_from_dtxsid(
+props <- comptox_chem_details(
   input_data   = c("DTXSID5020281", "DTXSID8020961"),
+  results_type = "structure",
   api_key      = "your_api_key_here"
 )
 ```

@@ -190,9 +190,9 @@ get_structure_image <- function(
   
   if (sorted && nrow(results) > 0) {
     results <- results |>
-      dplyr::mutate(.row_order = match(id, chem_ids)) |>
-      dplyr::arrange(.row_order) |>
-      dplyr::select(-.row_order)
+      dplyr::mutate(.row_order = match(.data$id, chem_ids)) |>
+      dplyr::arrange(.data$.row_order) |>
+      dplyr::select(-dplyr::all_of(".row_order"))
   }
   
   results

@@ -391,9 +391,8 @@ check_umap_learn <- function(
 #'       and \code{source_col}. The label is joined to the layout tibble using
 #'       the row-identifier column.}
 #'   }
-#' @param rowname_name <[`data-masked`][rlang::args_data_masking]> Unquoted
-#'   name to give the column that holds the row names of the layout matrix.
-#'   Default is \code{identifier}.
+#' @param rowname_name Name to give the column that holds the row names of
+#'   the layout matrix, bare or quoted. Default is `"identifier"`.
 #' @param join_by_col <[`data-masked`][rlang::args_data_masking]> Unquoted
 #'   name of the column in \code{source_info} to match against the
 #'   \code{rowname_name} column of the layout tibble. Required when
@@ -428,7 +427,7 @@ umap_layout <- function(
     df,
     n_neighbours,
     source_info  = NULL,
-    rowname_name = identifier,
+    rowname_name = "identifier",
     join_by_col  = NULL,
     source_col   = NULL
 ) {
@@ -436,9 +435,8 @@ umap_layout <- function(
   # fallback label when source_info is NULL
   original_df_name <- rlang::as_name(rlang::enquo(df))
 
-  # rowname_name is used both as a bare column name ({{ }}) and as a character
-  # string (for as_tibble / set_names / add_column). Capture the string form once.
-  rowname_name_str <- rlang::as_label(rlang::enquo(rowname_name))
+  # rowname_name may be bare or quoted; capture it once as a string
+  rowname_name_str <- rlang::as_name(rlang::enquo(rowname_name))
 
   # Extract the 2-D layout matrix
   if (is.list(df) && "layout" %in% names(df)) {
@@ -484,11 +482,12 @@ umap_layout <- function(
       )
     }
     source_info <- dplyr::select(source_info, {{ join_by_col }}, {{ source_col }})
+    join_by_col_str <- rlang::as_name(rlang::enquo(join_by_col))
 
     df <- df |>
       dplyr::left_join(
         source_info,
-        by = dplyr::join_by({{ rowname_name }} == {{ join_by_col }})
+        by = rlang::set_names(join_by_col_str, rowname_name_str)
       ) |>
       dplyr::rename(dataset = {{ source_col }})
 
@@ -496,7 +495,7 @@ umap_layout <- function(
     stop("`source_info` must be NULL, a character/factor vector, or a data frame.")
   }
 
-  dplyr::mutate(df, dataset = forcats::as_factor(dataset))
+  dplyr::mutate(df, dataset = forcats::as_factor(.data$dataset))
 }
 
 
@@ -512,9 +511,8 @@ umap_layout <- function(
 #'
 #' @param umap_data A tibble returned by \code{\link{umap_layout}}.
 #' @param title Character. Plot title.
-#' @param source_col <[`data-masking`][dplyr::dplyr_data_masking]> Unquoted
-#'   name of the column in \code{umap_data} that contains the data-source
-#'   labels. Default is \code{dataset}.
+#' @param source_col Name of the column in `umap_data` that contains the
+#'   data-source labels, bare or quoted. Default is `"dataset"`.
 #' @param bottom_source Character. Value in \code{source_col} whose points
 #'   should be rendered first (i.e. appear behind all other points). If
 #'   \code{NULL} (default), the default \pkg{ggplot2} draw order is used.
@@ -545,6 +543,8 @@ umap_layout <- function(
 #'   \code{list(dataset = c("GroupA", "GroupB", "GroupC"))} will sort rows so
 #'   that GroupA points are drawn first (bottom), followed by GroupB, then
 #'   GroupC (top).
+#' @param point_size Numeric. Size of the plotted points, passed to
+#'   [ggplot2::geom_point()]. Default is `1.5`.
 #' @param ... Additional aesthetics passed to \code{\link[ggplot2]{aes}}, e.g.
 #'   \code{shape = some_column}.
 #'
@@ -576,7 +576,7 @@ umap_layout <- function(
 umap_plot <- function(
     umap_data,
     title,
-    source_col     = dataset,
+    source_col     = "dataset",
     bottom_source  = NULL,
     colours        = NULL,
     point_alpha    = 1,
@@ -588,6 +588,9 @@ umap_plot <- function(
     point_size     = 1.5,
     ...
 ) {
+  # source_col may be bare or quoted; capture it once as a string
+  source_col <- rlang::as_name(rlang::enquo(source_col))
+
   # Apply factor-level ordering, arrange by those levels, then revert to character
   if (!is.null(arrange_levels)) {
     invalid_cols <- setdiff(names(arrange_levels), colnames(umap_data))
@@ -626,8 +629,8 @@ umap_plot <- function(
   # Sorted unique source values — establishes a stable alphabetical reference
   # order used to assign colours, labels, and alpha values consistently
   unique_sources <- umap_data |>
-    dplyr::arrange({{ source_col }}) |>
-    dplyr::distinct({{ source_col }}) |>
+    dplyr::arrange(.data[[source_col]]) |>
+    dplyr::distinct(dplyr::across(dplyr::all_of(source_col))) |>
     dplyr::pull()
 
   # Validate and name the colour vector
@@ -711,10 +714,10 @@ umap_plot <- function(
   p <- ggplot2::ggplot(
     umap_data,
     ggplot2::aes(
-      x      = dimension_1,
-      y      = dimension_2,
-      colour = {{ source_col }},
-      alpha  = {{ source_col }},
+      x      = .data$dimension_1,
+      y      = .data$dimension_2,
+      colour = .data[[source_col]],
+      alpha  = .data[[source_col]],
       ...
     )
   ) +
@@ -751,12 +754,12 @@ umap_plot <- function(
     )
 
   # Draw bottom_source points first so they render beneath all other groups
-  if (!is.null(bottom_source) && bottom_source %in% dplyr::pull(umap_data, {{ source_col }})) {
-    p <- p + ggplot2::geom_point(data = dplyr::filter(umap_data, {{ source_col }} == bottom_source), size = point_size)
+  if (!is.null(bottom_source) && bottom_source %in% dplyr::pull(umap_data, dplyr::all_of(source_col))) {
+    p <- p + ggplot2::geom_point(data = dplyr::filter(umap_data, .data[[source_col]] == bottom_source), size = point_size)
   }
 
   if (!is.null(bottom_source)) {
-    p <- p + ggplot2::geom_point(data = dplyr::filter(umap_data, {{ source_col }} != bottom_source), size = point_size)
+    p <- p + ggplot2::geom_point(data = dplyr::filter(umap_data, .data[[source_col]] != bottom_source), size = point_size)
   } else {
     p <- p + ggplot2::geom_point(size = point_size)
   }
